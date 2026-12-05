@@ -1,252 +1,210 @@
 import { WebIO } from '@gltf-transform/core'
-import { NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { MeshoptDecoder } from 'meshoptimizer'
 import draco3d from 'draco3dgltf'
 
-// Load Draco from an external script in the browser
-async function loadDracoDecoder() {
-  return new Promise((resolve) => {
+// Browser: Draco's emscripten build is loaded as a classic script shipped next to this module
+function loadDracoDecoder() {
+  return new Promise((resolve, reject) => {
     const script = document.createElement('script')
-    // script.src = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/draco_decoder.js';
-    script.src = './draco_decoder.1.5.7.js'
-    script.onload = () => {
-      resolve(DracoDecoderModule())
-    }
-    document.body.appendChild(script)
+    script.src = new URL('./draco_decoder.1.5.7.js', import.meta.url).href
+    script.onload = () => resolve(DracoDecoderModule())
+    script.onerror = () => reject(new Error(`Unable to load Draco decoder ${script.src}`))
+    document.head.appendChild(script)
   })
 }
 
-export async function glb2mz3(arrayBuffer) {
-  let doc = []
-  const isNode = typeof window === 'undefined' && typeof document === 'undefined'
-  if (isNode) {
-    const dracoDecoder = await draco3d.createDecoderModule()
-    const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
-      'draco3d.decoder': dracoDecoder,
-      'meshopt.decoder': MeshoptDecoder
-    })
-    doc = await io.readBinary(new Uint8Array(arrayBuffer)) // Load GLB file
-  } else {
-    const dracoDecoder = await loadDracoDecoder()
-    await MeshoptDecoder.ready
-    const io = new WebIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
-      'draco3d.decoder': dracoDecoder,
-      'meshopt.decoder': MeshoptDecoder
-    })
-    doc = await io.readBinary(new Uint8Array(arrayBuffer)) // Load GLB file
-  }
+let ioPromise // created once: decoder modules are costly to build
+async function getIO() {
+  const dracoDecoder = typeof document === 'undefined' ? await draco3d.createDecoderModule() : await loadDracoDecoder()
+  await MeshoptDecoder.ready
+  return new WebIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
+    'draco3d.decoder': dracoDecoder,
+    'meshopt.decoder': MeshoptDecoder
+  })
+}
+
+const TRIANGLES = 4
+// normalized integer POSITION (KHR_mesh_quantization): divide by the component type's maximum
+const NORMALIZED_MAX = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+// colorTable (optional): { meshName: [r, g, b] } (0..255) overrides region colors; a name may omit an _L/_R suffix
+export async function glb2mesh(arrayBuffer, colorTable = {}) {
+  // a failed decoder load is not cached, so a later call can retry
+  ioPromise ??= getIO().catch((e) => {
+    ioPromise = undefined
+    throw e
+  })
+  const doc = await (await ioPromise).readBinary(new Uint8Array(arrayBuffer))
+  // one region per node instancing a mesh in the default (else first) scene, placed by its world transform;
+  // a scene-less mesh library keeps its meshes at the origin
   const root = doc.getRoot()
-  const meshes = root.listMeshes()
-  if (meshes.length === 0) {
-    throw new Error('No meshes found in GLB file.')
-  }
-  // ---- two-pass conversion (simple push can overflow stack) ----
-
-  let primitiveInfos = []
-
-  let totalVertices = 0 // number of vertices (not floats)
-  let totalVertexFloats = 0 // number of float components (3 * totalVertices)
-  let totalIndices = 0 // number of indices
-  let hasColors = false // true if any primitive has color
-  let totalColorBytes = 0 // bytes for colors (4 per vertex if hasColors)
-  for (const mesh of meshes) {
-    for (const primitive of mesh.listPrimitives()) {
-      const positionAccessor = primitive.getAttribute('POSITION')
-      if (!positionAccessor) {
-        throw new Error('No POSITION attribute found in primitive.')
-      }
-      const indicesAccessor = primitive.getIndices()
-      if (!indicesAccessor) {
-        throw new Error('No indices found in primitive.')
-      }
-      const vertexCount = positionAccessor.getCount()
-      const indexCount = indicesAccessor.getCount()
-
-      const colorAccessor = primitive.getAttribute('COLOR_0')
-      let colorComponents = 0
-      if (colorAccessor) {
-        // Determine number of components per vertex for this color accessor
-        // Prefer checking the accessor length if available, otherwise fallback to reading the array length later.
-        const colorArrayCandidate = colorAccessor.getArray ? colorAccessor.getArray() : null
-        if (colorArrayCandidate) {
-          colorComponents = colorArrayCandidate.length / vertexCount
-        } else {
-          // fallback guess
-          colorComponents = 4
-        }
-        hasColors = true
-      }
-      primitiveInfos.push({
-        primitive,
-        vertexCount,
-        indexCount,
-        colorComponents,
-        positionAccessor,
-        indicesAccessor,
-        colorAccessor,
-        name: mesh.getName()
-      })
-
-      totalVertices += vertexCount
-      totalVertexFloats += vertexCount * 3 // x,y,z floats
-      totalIndices += indexCount
-      // reserve 4 bytes per vertex if any primitive has colors (we will fill defaults where missing)
-      if (hasColors) {
-        totalColorBytes = totalVertices * 4
-      }
+  const region = (mesh, matrix) => ({
+    name: mesh.getName(),
+    matrix,
+    prims: mesh.listPrimitives().filter((p) => p.getAttribute('POSITION')) // glTF allows none: skip
+  })
+  const found = []
+  ;(root.getDefaultScene() ?? root.listScenes()[0])?.traverse((node) => {
+    const mesh = node.getMesh()
+    if (mesh) found.push(region(mesh, node.getWorldMatrix()))
+  })
+  if (root.listScenes().length === 0) for (const mesh of root.listMeshes()) found.push(region(mesh, IDENTITY))
+  // a mesh with no geometry (e.g. a camera placeholder) would be a phantom legend entry
+  const regions = found.filter((r) => r.prims.length)
+  if (regions.length === 0) throw new Error('No meshes found in GLB file.')
+  let nVert = 0
+  let nIdx = 0
+  let hasColors = false
+  for (const { prims } of regions) {
+    for (const p of prims) {
+      if (p.getMode() !== TRIANGLES) throw new Error(`Unsupported primitive mode ${p.getMode()}: only triangles`)
+      const nv = p.getAttribute('POSITION').getCount()
+      nVert += nv
+      nIdx += p.getIndices()?.getCount() ?? nv
+      hasColors ||= !!p.getAttribute('COLOR_0')
     }
   }
-
-  // If some primitives were discovered to have colors after initial increments,
-  // we need to ensure totalColorBytes accounts for all vertices.
-  // Recompute safe totalColorBytes if hasColors
-  if (hasColors) {
-    totalColorBytes = totalVertices * 4
-  }
-
-  // Allocate typed arrays of exact sizes
-  const vertexList = new Float32Array(totalVertexFloats)
-  const indexList = new Uint32Array(totalIndices)
-  const colorList = hasColors ? new Uint8Array(totalVertices * 4) : null
-
-  // Second pass: fill buffers
-  let vertexFloatOffset = 0 // position in floats
-  let indexOffset = 0 // position in indices
-  let vertexOffset = 0 // vertex offset used to adjust indices (in vertex counts)
-  let colorByteOffset = 0 // byte position in colorList (if present)
-  let hasAnnotation =
-    primitiveInfos.length > 1 &&
-    primitiveInfos[0].name.length > 0 &&
-    hasColors &&
-    primitiveInfos[0].colorComponents >= 3
-  let annotation = {
-    R: [],
-    G: [],
-    B: [],
-    I: [],
-    labels: []
-  }
-  const scalars = new Float32Array(totalVertices)
-  let nScalars = 0
-
-  for (let i = 0; i < primitiveInfos.length; i++) {
-    const info = primitiveInfos[i]
-    const { primitive, vertexCount, indexCount, colorComponents, positionAccessor, indicesAccessor, colorAccessor } =
-      info
-
-    if (vertexCount < 1) continue
-    // positionAccessor.getArray() usually returns a typed array (Float32Array)
-    const posArray = Array.from(positionAccessor.getArray()) // ensure it's a plain array or typed array; .set will accept either
-    // faster: if posArray is already a typed array, we can avoid Array.from; but using set with posArray is OK
-    // posArray length = vertexCount * 3
-    vertexList.set(posArray, vertexFloatOffset)
-    vertexFloatOffset += vertexCount * 3
-
-    // copy indices and add vertexOffset
-    const idxArray = Array.from(indicesAccessor.getArray()) // may be Uint16Array / Uint32Array
-    for (let i = 0; i < idxArray.length; i++) {
-      indexList[indexOffset + i] = idxArray[i] + vertexOffset
-    }
-    indexOffset += idxArray.length
-
-    // colors handling:
-    if (hasColors) {
-      if (colorAccessor) {
-        const rawColors = Array.from(colorAccessor.getArray())
-        // rawColors length is vertexCount * colorComponents (3 or 4)
-        if (Math.abs(rawColors.length / vertexCount - 3) < 1e-6) {
-          // Per-vertex RGB (3 components). We will emit RGBA with A=255.
-          for (let v = 0; v < vertexCount; v++) {
-            let r = rawColors[v * 3 + 0]
-            let g = rawColors[v * 3 + 1]
-            let b = rawColors[v * 3 + 2]
-            // if values look normalized (<= 1), scale to 0..255
-            if (r <= 1 && g <= 1 && b <= 1) {
-              r = Math.round(r * 255)
-              g = Math.round(g * 255)
-              b = Math.round(b * 255)
-            } else {
-              r = Math.round(r)
-              g = Math.round(g)
-              b = Math.round(b)
-            }
-            colorList[colorByteOffset++] = r
-            colorList[colorByteOffset++] = g
-            colorList[colorByteOffset++] = b
-            colorList[colorByteOffset++] = 255 // opaque alpha
-          }
-        } else if (Math.abs(rawColors.length / vertexCount - 4) < 1e-6) {
-          // Per-vertex RGBA (4 components)
-          for (let v = 0; v < vertexCount; v++) {
-            let r = rawColors[v * 4 + 0]
-            let g = rawColors[v * 4 + 1]
-            let b = rawColors[v * 4 + 2]
-            let a = rawColors[v * 4 + 3]
-            if (r <= 1 && g <= 1 && b <= 1 && a <= 1) {
-              r = Math.round(r * 255)
-              g = Math.round(g * 255)
-              b = Math.round(b * 255)
-              a = Math.round(a * 255)
-            } else {
-              r = Math.round(r)
-              g = Math.round(g)
-              b = Math.round(b)
-              a = Math.round(a)
-            }
-            colorList[colorByteOffset++] = r
-            colorList[colorByteOffset++] = g
-            colorList[colorByteOffset++] = b
-            colorList[colorByteOffset++] = a
-          }
-        } else {
-          // unexpected component count — fill defaults
-          for (let v = 0; v < vertexCount; v++) {
-            colorList[colorByteOffset++] = 255
-            colorList[colorByteOffset++] = 255
-            colorList[colorByteOffset++] = 255
-            colorList[colorByteOffset++] = 255
-          }
+  // several named meshes form an atlas: one label per mesh, so per-vertex colors are replaced by labels
+  const isAtlas = regions.length > 1 && regions.every((r) => r.name)
+  const positions = new Float32Array(nVert * 3)
+  const indices = new Uint32Array(nIdx)
+  const colors = hasColors && !isAtlas ? new Uint8ClampedArray(nVert * 4).fill(255) : null // assignment rounds and clamps
+  const scalars = isAtlas ? new Float32Array(nVert) : null
+  const annotation = { R: [], G: [], B: [], I: [], labels: [] }
+  // own keys only: a mesh named e.g. 'constructor' must not match Object.prototype
+  const tableColor = (key) => (Object.hasOwn(colorTable, key) ? colorTable[key] : undefined)
+  let v0 = 0
+  let i0 = 0
+  for (let r = 0; r < regions.length; r++) {
+    const { name, matrix: m, prims } = regions[r]
+    const regionV0 = v0
+    // a mirroring transform (negative determinant) flips triangle winding
+    const isMirrored = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0
+    for (const p of prims) {
+      const accessor = p.getAttribute('POSITION')
+      const pos = accessor.getArray()
+      const type = accessor.getComponentType()
+      const max = accessor.getNormalized() ? NORMALIZED_MAX[type] : 0
+      const q = max ? 1 / max : 1
+      // glTF: meters, +Y up, +Z front, -X right; NiiVue RAS mm: (R, A, S) = 1000 * (-x, z, y) of world m * (q * local)
+      const row = (axis, sign) => [0, 1, 2, 3].map((c) => sign * 1000 * m[c * 4 + axis] * (c < 3 ? q : 1))
+      const [rr, ra, rs] = [row(0, -1), row(2, 1), row(1, 1)]
+      if (max && (type === 5120 || type === 5122)) {
+        // signed normalized values clamp at -1, so the minimum integer (e.g. -128) maps to -1 as -max does
+        for (let i = 0, o = v0 * 3; i < pos.length; i += 3, o += 3) {
+          const x = Math.max(pos[i], -max)
+          const y = Math.max(pos[i + 1], -max)
+          const z = Math.max(pos[i + 2], -max)
+          positions[o] = rr[0] * x + rr[1] * y + rr[2] * z + rr[3]
+          positions[o + 1] = ra[0] * x + ra[1] * y + ra[2] * z + ra[3]
+          positions[o + 2] = rs[0] * x + rs[1] * y + rs[2] * z + rs[3]
         }
       } else {
-        // primitive has no colors but some other primitives do — fill default white (255,255,255,255)
-        for (let v = 0; v < vertexCount; v++) {
-          colorList[colorByteOffset++] = 255
-          colorList[colorByteOffset++] = 255
-          colorList[colorByteOffset++] = 255
-          colorList[colorByteOffset++] = 255
+        for (let i = 0, o = v0 * 3; i < pos.length; i += 3, o += 3) {
+          const x = pos[i]
+          const y = pos[i + 1]
+          const z = pos[i + 2]
+          positions[o] = rr[0] * x + rr[1] * y + rr[2] * z + rr[3]
+          positions[o + 1] = ra[0] * x + ra[1] * y + ra[2] * z + ra[3]
+          positions[o + 2] = rs[0] * x + rs[1] * y + rs[2] * z + rs[3]
         }
       }
-      if (hasAnnotation) {
-        //todo
-        const name = info.name || '(unnamed)'
-        const r = colorList[colorByteOffset - 4]
-        const g = colorList[colorByteOffset - 3]
-        const b = colorList[colorByteOffset - 2]
-        annotation.R.push(r)
-        annotation.G.push(g)
-        annotation.B.push(b)
-        annotation.I.push(i)
-        annotation.labels.push(name)
-        for (let v = 0; v < vertexCount; v++) {
-          scalars[nScalars + v] = i
-        }
-        nScalars += vertexCount
+      const nv = pos.length / 3
+      let idx = p.getIndices()?.getArray()
+      if (!idx) {
+        idx = new Uint32Array(nv) // unindexed: sequential triangles
+        for (let i = 0; i < nv; i++) idx[i] = i
       }
+      const [b, c] = isMirrored ? [2, 1] : [1, 2]
+      for (let i = 0; i < idx.length; i += 3) {
+        indices[i0 + i] = idx[i] + v0
+        indices[i0 + i + 1] = idx[i + b] + v0
+        indices[i0 + i + 2] = idx[i + c] + v0
+      }
+      i0 += idx.length
+      const color = p.getAttribute('COLOR_0')
+      if (color && colors) {
+        const src = color.getArray()
+        const nc = color.getElementSize() // VEC3 or VEC4
+        if (src instanceof Uint8Array && nc === 4) {
+          colors.set(src, v0 * 4)
+        } else {
+          // float 0..1 or normalized uint8/uint16
+          const scale = 255 / (NORMALIZED_MAX[color.getComponentType()] ?? 1)
+          for (let v = 0; v < nv; v++) {
+            for (let k = 0; k < nc; k++) colors[(v0 + v) * 4 + k] = src[v * nc + k] * scale
+          }
+        }
+      }
+      v0 += nv
     }
-
-    // increment vertexOffset by the number of vertices we just appended
-    vertexOffset += vertexCount
-  }
-  if (hasAnnotation && nScalars > 0) {
-    // colors are redundant, stored in annotations
-    hasColors = false
+    if (isAtlas) {
+      const label = r + 1 // NiiVue treats label 0 as unlabelled
+      // the region's own first vertex color (getElement decodes normalized values to 0..1)
+      const vertexColor = prims
+        .map((p) => p.getAttribute('COLOR_0'))
+        .find(Boolean)
+        ?.getElement(0, [])
+        .map((c) => Math.round(c * 255))
+      const rgb = tableColor(name) ?? tableColor(name.replace(/_[LR]$/, '')) ?? vertexColor ?? goldenHueRGB(r)
+      annotation.R.push(rgb[0])
+      annotation.G.push(rgb[1])
+      annotation.B.push(rgb[2])
+      annotation.I.push(label)
+      annotation.labels.push(name)
+      scalars.fill(label, regionV0, v0)
+    }
   }
   return {
-    positions: new Float32Array(vertexList),
-    indices: new Int32Array(indexList),
-    colors: hasColors ? new Uint8Array(colorList) : null,
-    scalars: hasAnnotation && nScalars > 0 ? scalars : null,
-    colormapLabel: hasAnnotation ? annotation : null
+    positions,
+    indices,
+    colors,
+    scalars,
+    colormapLabel: isAtlas ? annotation : null
   }
+}
+
+// distinct, evenly spread colors for unlabelled regions (golden-angle hue steps)
+function goldenHueRGB(i) {
+  const h = (i * 0.618033988749895) % 1
+  const f = (n) => {
+    const k = (n + h * 6) % 6
+    return Math.round(255 * (1 - 0.6 * Math.max(0, Math.min(k, 4 - k, 1))))
+  }
+  return [f(5), f(3), f(1)]
+}
+
+// Serialize a mesh to mz3 bytes: https://github.com/neurolabusc/surf-ice/tree/master/mz3
+export function makeMz3({ positions, indices, colors, scalars, colormapLabel }) {
+  const json = colormapLabel ? new TextEncoder().encode(JSON.stringify(colormapLabel)) : new Uint8Array()
+  const lookup = new Uint8Array((json.length + 3) & ~3).fill(32) // space-padded so following arrays stay 4-byte aligned
+  lookup.set(json)
+  // ATTR bits: 1 face, 2 vert, 4 RGBA, 8 scalar, 64 lookup
+  const attr = 3 | (colors ? 4 : 0) | (scalars ? 8 : 0) | (lookup.length ? 64 : 0)
+  const nbytes = 16 + lookup.length + indices.length * 4 + positions.length * 4 + (colors?.length ?? 0) + (scalars?.length ?? 0) * 4
+  const buffer = new ArrayBuffer(nbytes)
+  const view = new DataView(buffer)
+  view.setUint16(0, 0x5a4d, true) // 'MZ'
+  view.setUint16(2, attr, true)
+  view.setUint32(4, indices.length / 3, true)
+  view.setUint32(8, positions.length / 3, true)
+  view.setUint32(12, lookup.length, true)
+  let offset = 16
+  const put = (Type, data) => {
+    new Type(buffer, offset, data.length).set(data)
+    offset += data.length * Type.BYTES_PER_ELEMENT
+  }
+  put(Uint8Array, lookup)
+  put(Uint32Array, indices)
+  put(Float32Array, positions)
+  if (colors) put(Uint8Array, colors)
+  if (scalars) put(Float32Array, scalars)
+  return new Uint8Array(buffer)
+}
+
+// NiiVue useLoader converter: GLB bytes -> mz3 bytes
+export async function glb2mz3(arrayBuffer, colorTable) {
+  return makeMz3(await glb2mesh(arrayBuffer, colorTable))
 }

@@ -4,12 +4,32 @@ The glb-loader is a NiiVue plugin that converts [glTF (Graphics Library Transmis
 
 ![Example glTF mesh of Isopropylamine doi.org/10.60705/3dpx/8721.2](isopropylamine.jpg)
 
+## Usage
+
+NiiVue 1.0 loaders must return mz3 bytes:
+
+```js
+import { glb2mz3 } from '@niivue/glb-loader'
+nv.useLoader(glb2mz3, 'glb', 'mz3')
+```
+
+`glb2mz3(buffer, colorTable?)` returns mz3 bytes; `glb2mesh(buffer, colorTable?)` returns `{positions, indices, colors, scalars, colormapLabel}`, which `makeMz3(mesh)` serializes. glTF axes and metres are converted to NiiVue's RAS millimetres.
+
+A GLB made of several named meshes becomes a labelled atlas with a legend, even without vertex colours. Region colours come from the optional `colorTable` (mesh name -> `[r,g,b]`; keys may omit an `_L`/`_R` suffix), else the mesh's vertex colours, else generated hues.
+
+In browsers, the Draco decoder (`src/lib/draco_decoder.1.5.7.js`) is loaded via `new URL(..., import.meta.url)`, which bundlers such as Vite resolve and copy. Vite's dev-server prebundling moves the loader away from the decoder, so exclude it:
+
+```js
+// vite.config.js
+export default { optimizeDeps: { exclude: ['@niivue/glb-loader'], include: ['@niivue/glb-loader > draco3dgltf'] } }
+```
+
 ## Local Development
 
 To illustrate this library, `glb2mz3` is a node.js converter that can be run from the command line:
 
 ```bash
-git clone git@github.com:rordenlab/glb-loader.git
+git clone git@github.com:niivue/glb-loader.git
 cd glb-loader
 npm install
 node ./src/glb2mz3.js ./tests/testData/mesh.glb
@@ -20,7 +40,7 @@ node ./src/glb2mz3.js ./tests/testData/mesh.glb
 You can also embed this loader into a hot-reloadable NiiVue web page to evaluate integration:
 
 ```bash
-git clone git@github.com:rordenlab/glb-loader.git
+git clone git@github.com:niivue/glb-loader.git
 cd glb-loader
 npm install
 npm run dev
@@ -39,6 +59,12 @@ npm run test
 
 - [NIH 3D](https://3d.nih.gov/) provides thousands of GLB meshes. Note the sample meshes included in this repository are from here.
 - [morphosource](https://www.morphosource.org/concern/media/000751555?locale=en) provides annotated GLB meshes.
+
+## Sample data and licences
+
+- Water, Molecular ribbon: [NIH 3D](https://3d.nih.gov/).
+- Anaconda skull: hotlinked from [MorphoSource](https://n2t.net/ark:/87602/m4/704012) (Florida Museum of Natural History, UF:Herp:84822, ark:/87602/m4/704012); not redistributed here, subject to the MorphoSource download terms.
+- Allen brain atlas: [HRA Brain Female v1.4](https://doi.org/10.48539/HBM674.NTLM.353) (CC BY 4.0), Draco-compressed copy in [niivue-demo-images](https://niivue.github.io/niivue-demo-images/Allen/3d-allen-f-brain.glb); colours from the Allen Human Reference Atlas (`src/allenColors.js`).
 
 ## Draco compression
 

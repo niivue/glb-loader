@@ -9,7 +9,8 @@
     }
   },
   "files": [
-    "src/lib/loader.js"
+    "src/lib/loader.js",
+    "src/lib/draco_decoder.1.5.7.js"
   ],
   "keywords": [
     "glb",
@@ -32,15 +33,14 @@
     "pub": "npm run build && npm publish --access public"
   },
   "devDependencies": {
-    "@niivue/niivue": "^0.66.0",
+    "@niivue/niivue": "^1.0.0-rc.264",
+    "prettier": "^3.7.4",
     "vite": "^6.0.5",
-    "vitest": "^3.1.3",
-    "prettier": "^3.7.4"
+    "vitest": "^3.1.3"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.2.1",
     "@gltf-transform/extensions": "^4.2.1",
-    "@gltf-transform/functions": "^4.2.1",
     "draco3dgltf": "^1.5.7",
     "meshoptimizer": "^0.25.0"
   }

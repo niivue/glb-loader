@@ -10,9 +10,22 @@
     <header>
       <label for="meshSelect">Mesh</label>
       <select id="meshSelect">
-        <option selected>Water</option>
-        <option>Molecular ribbon</option>
+        <option selected value="./water-bas-color-print_NIH3D.glb">Water</option>
+        <option value="https://niivue.github.io/niivue-demo-images/2UXO-ribbon-rainbow-vis_NIH3D.glb">Molecular ribbon</option>
+        <option
+          value="https://www.morphosource.org/downloads/297a0d81-cec8-4cdb-8c32-1966a25e7c9c?file=glb"
+          data-credit="https://n2t.net/ark:/87602/m4/704012"
+          data-credit-text="Source: MorphoSource, Florida Museum of Natural History UF:Herp:84822, ark:/87602/m4/704012 (Jaimi Gray)"
+        >Anaconda skull</option>
+        <option
+          value="https://niivue.github.io/niivue-demo-images/Allen/3d-allen-f-brain.glb"
+          data-credit="https://doi.org/10.48539/HBM674.NTLM.353"
+          data-credit-text="Brain: HRA, Browne &amp; Schlehlein 2024, CC BY 4.0; colors: Allen Human Reference Atlas"
+        >Allen brain atlas</option>
       </select>
+      <a id="credit" target="_blank" hidden></a>
+      <label for="xraySlider">X-ray</label>
+      <input type="range" id="xraySlider" min="0" max="1" step="0.05" value="0">
       <label for="colorPick">Back Color</label>
       <input type="color" id="colorPick" value="#ffffff">
       <button id="aboutBtn">About</button>
