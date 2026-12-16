@@ -63,7 +63,7 @@ bun run test  # bun test --isolate
 
 ## Sample data and licences
 
-- Water, Molecular ribbon, Benzene: [NIH 3D](https://3d.nih.gov/) (benzene: PubChem 241, meshopt-compressed with `gltfpack -cc`).
+- Water, Molecular ribbon, Benzene: [NIH 3D](https://3d.nih.gov/) (benzene: PubChem 241; one copy meshopt-compressed with `gltfpack -cc`, one with vertices welded then Draco-compressed, which shades smoothly because NiiVue derives normals from shared vertices).
 - Anaconda skull: hotlinked from [MorphoSource](https://n2t.net/ark:/87602/m4/704012) (Florida Museum of Natural History, UF:Herp:84822, ark:/87602/m4/704012); not redistributed here, subject to the MorphoSource download terms.
 - Allen brain atlas: [HRA Brain Female v1.4](https://doi.org/10.48539/HBM674.NTLM.353) (CC BY 4.0), Draco-compressed copy in [niivue-demo-images](https://niivue.github.io/niivue-demo-images/Allen/3d-allen-f-brain.glb); colours from the Allen Human Reference Atlas (`src/allenColors.ts`).
 
