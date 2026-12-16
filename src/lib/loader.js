@@ -1,10 +1,9 @@
 import { WebIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
-import { MeshoptDecoder } from 'meshoptimizer'
-import draco3d from 'draco3dgltf'
 
 // Browser: Draco's emscripten build is loaded as a classic script shipped next to this module
 function loadDracoDecoder() {
+  if (typeof globalThis.DracoDecoderModule === 'function') return Promise.resolve(globalThis.DracoDecoderModule())
   return new Promise((resolve, reject) => {
     const script = document.createElement('script')
     script.src = new URL('./draco_decoder.1.5.7.js', import.meta.url).href
@@ -14,14 +13,37 @@ function loadDracoDecoder() {
   })
 }
 
-let ioPromise // created once: decoder modules are costly to build
-async function getIO() {
-  const dracoDecoder = typeof document === 'undefined' ? await draco3d.createDecoderModule() : await loadDracoDecoder()
-  await MeshoptDecoder.ready
-  return new WebIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
-    'draco3d.decoder': dracoDecoder,
-    'meshopt.decoder': MeshoptDecoder
-  })
+const io = new WebIO().registerExtensions(ALL_EXTENSIONS)
+let dracoPromise
+let meshoptPromise
+
+// Cached per decoder; a failed load clears its slot so a later call can retry
+function ensureDraco() {
+  dracoPromise ??= (
+    typeof document === 'undefined'
+      ? import('draco3dgltf').then((m) => m.default.createDecoderModule())
+      : loadDracoDecoder()
+  ).then(
+    (dec) => io.registerDependencies({ 'draco3d.decoder': dec }),
+    (e) => {
+      dracoPromise = undefined
+      throw e
+    }
+  )
+  return dracoPromise
+}
+
+function ensureMeshopt() {
+  meshoptPromise ??= import('meshoptimizer')
+    .then(async ({ MeshoptDecoder }) => {
+      await MeshoptDecoder.ready
+      io.registerDependencies({ 'meshopt.decoder': MeshoptDecoder })
+    })
+    .catch((e) => {
+      meshoptPromise = undefined
+      throw e
+    })
+  return meshoptPromise
 }
 
 const TRIANGLES = 4
@@ -31,12 +53,18 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 // colorTable (optional): { meshName: [r, g, b] } (0..255) overrides region colors; a name may omit an _L/_R suffix
 export async function glb2mesh(arrayBuffer, colorTable = {}) {
-  // a failed decoder load is not cached, so a later call can retry
-  ioPromise ??= getIO().catch((e) => {
-    ioPromise = undefined
-    throw e
-  })
-  const doc = await (await ioPromise).readBinary(new Uint8Array(arrayBuffer))
+  // WebIO reads the GLB header via Uint32Array, which requires 4-byte alignment
+  const bytes =
+    arrayBuffer instanceof Uint8Array
+      ? arrayBuffer.byteOffset % 4 === 0
+        ? arrayBuffer
+        : new Uint8Array(arrayBuffer)
+      : new Uint8Array(arrayBuffer)
+  const jsonDoc = await io.binaryToJSON(bytes)
+  const exts = new Set([...(jsonDoc.json.extensionsUsed ?? []), ...(jsonDoc.json.extensionsRequired ?? [])])
+  if (exts.has('KHR_draco_mesh_compression')) await ensureDraco()
+  if (exts.has('EXT_meshopt_compression')) await ensureMeshopt()
+  const doc = await io.readJSON(jsonDoc)
   // one region per node instancing a mesh in the default (else first) scene, placed by its world transform;
   // a scene-less mesh library keeps its meshes at the origin
   const root = doc.getRoot()

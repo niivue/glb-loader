@@ -29,6 +29,11 @@ describe('GLB Conversion Tests', () => {
     expect(view.getUint16(0, true)).toEqual(0x5a4d)
     expect(view.getUint32(4, true)).toEqual(72)
     expect(view.getUint32(8, true)).toEqual(38)
+    // unaligned Uint8Array view (byteOffset % 4 !== 0) must still load
+    const padded = new Uint8Array(fileBuffer.byteLength + 1)
+    padded.set(fileBuffer, 1)
+    const unaligned = new DataView((await glb2mz3(padded.subarray(1))).buffer)
+    expect(unaligned.getUint32(4, true)).toEqual(72)
   })
   it('should convert draco-compressed GLB to a MZ3 mesh and test properties', async () => {
     const fileBuffer = await fs.readFile(join(__dirname, 'testData', 'draco.glb'))
