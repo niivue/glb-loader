@@ -5,12 +5,12 @@
   "type": "module",
   "exports": {
     ".": {
-      "import": "./src/lib/loader.js"
+      "types": "./dist/loader.d.ts",
+      "import": "./dist/loader.js"
     }
   },
   "files": [
-    "src/lib/loader.js",
-    "src/lib/draco_decoder.1.5.7.js"
+    "dist"
   ],
   "keywords": [
     "glb",
@@ -21,22 +21,25 @@
   ],
   "author": "NiiVue developers",
   "license": "BSD-2-Clause",
-  "description": "A 3DS3 mesh loader to be used with the NiiVue useLoader method",
+  "description": "GLB (glTF binary) mesh loader for the NiiVue useLoader method",
   "scripts": {
-    "cli": "node ./src/glb2mz3.js ./tests/testData/mesh.glb",
-    "dev": "vite",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/lib/draco_decoder.1.5.7.js dist/",
     "build:demo": "vite build",
-    "build": "vite build",
+    "cli": "bun src/glb2mz3.ts tests/testData/mesh.glb",
+    "dev": "vite",
     "preview": "vite preview",
-    "test": "vitest",
-    "pretty": "prettier --write \"**/*.js\"",
-    "pub": "npm run build && npm publish --access public"
+    "test": "bun test --isolate",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check",
+    "format": "biome check --write",
+    "prepare": "npm run build"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.4.10",
     "@niivue/niivue": "^1.0.0-rc.264",
-    "prettier": "^3.7.4",
-    "vite": "^6.0.5",
-    "vitest": "^3.1.3"
+    "@types/bun": "^1.4.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.0.5"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.2.1",

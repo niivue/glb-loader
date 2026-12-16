@@ -15,24 +15,24 @@ nv.useLoader(glb2mz3, 'glb', 'mz3')
 
 `glb2mz3(buffer, colorTable?)` returns mz3 bytes; `glb2mesh(buffer, colorTable?)` returns `{positions, indices, colors, scalars, colormapLabel}`, which `makeMz3(mesh)` serializes. glTF axes and metres are converted to NiiVue's RAS millimetres.
 
-A GLB made of several named meshes becomes a labelled atlas with a legend, even without vertex colours. Region colours come from the optional `colorTable` (mesh name -> `[r,g,b]`; keys may omit an `_L`/`_R` suffix), else the mesh's vertex colours, else generated hues.
+A GLB made of several named meshes becomes a labelled atlas with a legend, unless a mesh's vertex colours vary (per-vertex colours are then kept). Region colours come from the optional `colorTable` (mesh name -> `[r,g,b]`; keys may omit an `_L`/`_R` suffix), else the mesh's (uniform) vertex colour, else generated hues.
 
-In browsers, the Draco decoder (`src/lib/draco_decoder.1.5.7.js`) is loaded via `new URL(..., import.meta.url)`, which bundlers such as Vite resolve and copy. Vite's dev-server prebundling moves the loader away from the decoder, so exclude it:
+In browsers, the Draco decoder (`dist/draco_decoder.1.5.7.js`) is loaded via `new URL(..., import.meta.url)`, which bundlers such as Vite resolve and copy. Vite's dev-server prebundling moves the loader away from the decoder, so exclude it:
 
 ```js
-// vite.config.js
+// vite.config.ts
 export default { optimizeDeps: { exclude: ['@niivue/glb-loader'], include: ['@niivue/glb-loader > draco3dgltf'] } }
 ```
 
 ## Local Development
 
-To illustrate this library, `glb2mz3` is a node.js converter that can be run from the command line:
+To illustrate this library, `glb2mz3` is a [bun](https://bun.sh) converter that can be run from the command line:
 
 ```bash
 git clone git@github.com:niivue/glb-loader.git
 cd glb-loader
-npm install
-node ./src/glb2mz3.js ./tests/testData/mesh.glb
+bun install
+bun src/glb2mz3.ts tests/testData/mesh.glb
 ```
 
 ## Local Browser Development
@@ -42,8 +42,8 @@ You can also embed this loader into a hot-reloadable NiiVue web page to evaluate
 ```bash
 git clone git@github.com:niivue/glb-loader.git
 cd glb-loader
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 ## Contributing
@@ -51,8 +51,9 @@ npm run dev
 If you plan to contribute to this repository, please ensure your changes are tested and follow the project’s formatting rules:
 
 ```bash
-npm run pretty
-npm run test
+bun run lint
+bun run typecheck
+bun run test  # bun test --isolate
 ```
 
 ## Sample datasets
@@ -62,15 +63,15 @@ npm run test
 
 ## Sample data and licences
 
-- Water, Molecular ribbon: [NIH 3D](https://3d.nih.gov/).
+- Water, Molecular ribbon, Benzene: [NIH 3D](https://3d.nih.gov/) (benzene: PubChem 241, meshopt-compressed with `gltfpack -cc`).
 - Anaconda skull: hotlinked from [MorphoSource](https://n2t.net/ark:/87602/m4/704012) (Florida Museum of Natural History, UF:Herp:84822, ark:/87602/m4/704012); not redistributed here, subject to the MorphoSource download terms.
-- Allen brain atlas: [HRA Brain Female v1.4](https://doi.org/10.48539/HBM674.NTLM.353) (CC BY 4.0), Draco-compressed copy in [niivue-demo-images](https://niivue.github.io/niivue-demo-images/Allen/3d-allen-f-brain.glb); colours from the Allen Human Reference Atlas (`src/allenColors.js`).
+- Allen brain atlas: [HRA Brain Female v1.4](https://doi.org/10.48539/HBM674.NTLM.353) (CC BY 4.0), Draco-compressed copy in [niivue-demo-images](https://niivue.github.io/niivue-demo-images/Allen/3d-allen-f-brain.glb); colours from the Allen Human Reference Atlas (`src/allenColors.ts`).
 
 ## Draco compression
 
-This library also supports glTF .glb files optimized with [Draco mesh compression](https://google.github.io/draco/). Note that the vertex reording may disrupt mesh overlays (e.g. statistical maps, gray matter thickness, curvature) and [decimation properties](https://brainder.org/2016/05/31/downsampling-decimating-a-brain-surface/). While this dramatically reduces file size, be warned that these compressed not compatible with all glTF viewers. For these reasons, most glTF files (including sample data from NIH 3D) are not compressed this way. You can compress glTF meshes to use Draco from the [command line](https://gltf-transform.dev/):
+This library also supports glTF .glb files optimized with [Draco mesh compression](https://google.github.io/draco/) or [meshopt](https://github.com/zeux/meshoptimizer) (`EXT_meshopt_compression`, e.g. `gltfpack -cc`; see the Benzene demo). Decoders load only when a file needs them. Note that the vertex reording may disrupt mesh overlays (e.g. statistical maps, gray matter thickness, curvature) and [decimation properties](https://brainder.org/2016/05/31/downsampling-decimating-a-brain-surface/). While this dramatically reduces file size, be warned that these compressed not compatible with all glTF viewers. For these reasons, most glTF files (including sample data from NIH 3D) are not compressed this way. You can compress glTF meshes to use Draco from the [command line](https://gltf-transform.dev/):
 
 ```bash
 npm install --global @gltf-transform/cli
-gltf-transform optimize water-bas-color-print_NIH3D.glb water.glb --compress draco --texture-compress webp
+gltf-transform optimize public/water-bas-color-print_NIH3D.glb water.glb --compress draco --texture-compress webp
 ```

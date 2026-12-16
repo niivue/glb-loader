@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>glb-loader</title>
   </head>
@@ -12,6 +12,10 @@
       <select id="meshSelect">
         <option selected value="./water-bas-color-print_NIH3D.glb">Water</option>
         <option value="https://niivue.github.io/niivue-demo-images/2UXO-ribbon-rainbow-vis_NIH3D.glb">Molecular ribbon</option>
+        <option
+          value="./benzene-meshopt.glb"
+          data-credit-text="Benzene (PubChem 241): NIH 3D; meshopt-compressed with gltfpack -cc"
+        >Benzene (meshopt)</option>
         <option
           value="https://www.morphosource.org/downloads/297a0d81-cec8-4cdb-8c32-1966a25e7c9c?file=glb"
           data-credit="https://n2t.net/ark:/87602/m4/704012"
@@ -23,21 +27,19 @@
           data-credit-text="Brain: HRA, Browne &amp; Schlehlein 2024, CC BY 4.0; colors: Allen Human Reference Atlas"
         >Allen brain atlas</option>
       </select>
-      <a id="credit" target="_blank" hidden></a>
+      <label for="shaderSelect">Shader</label>
+      <select id="shaderSelect"></select>
       <label for="xraySlider">X-ray</label>
       <input type="range" id="xraySlider" min="0" max="1" step="0.05" value="0">
       <label for="colorPick">Back Color</label>
       <input type="color" id="colorPick" value="#ffffff">
-      <button id="aboutBtn">About</button>
+      <a href="https://github.com/niivue/glb-loader" target="_blank">About</a>
     </header>
-    <main id="canvas-container">
-      <div style="display: flex; width: 100%; height: 100%">
-        <canvas id="nvCanvas"></canvas>
-      </div>
+    <main>
+      <canvas id="nvCanvas"></canvas>
     </main>
-    <footer>
-      <label id="shaderBtns">Shaders: </label>
-    </footer>
-    <script type="module" src="/src/main.js"></script>
+    <!-- location first: on narrow screens the (required) credit clips before the coordinates -->
+    <footer><span id="crosshairText"></span><span id="provenance"></span></footer>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

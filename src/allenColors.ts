@@ -1,7 +1,7 @@
 // Allen Human Reference Atlas 3D (2020) structure colors (api.brain-map.org structure graph 16),
 // keyed by HRA brain GLB mesh name without its _L/_R suffix. HRA names differ from Allen names for
 // FI, TI, Pir, PrCG (HRA: primary motor cortex), TTG, LiG, FuGo, IsCPH and AG; those were matched by hand.
-export const allenColors = {
+export const allenColors: Record<string, number[]> = {
   Allen_olfactory_bulb: [209, 206, 226],
   Allen_anterior_olfactory_nucleus: [170, 157, 198],
   Allen_piriform_region: [170, 157, 198],
